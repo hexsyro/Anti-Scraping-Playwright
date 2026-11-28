@@ -7,6 +7,7 @@ except ImportError:  # pragma: no cover - allows import without Playwright
     sync_playwright = Any
 
 import random
+from typing import Sequence
 
 from ._compat import require_playwright
 from ._stealth_scripts import ALL_SCRIPTS, StealthScriptInstaller
@@ -19,12 +20,14 @@ USER_AGENTS = [
 ]
 
 
-def run(wait_for_input: bool = False):
+def run(wait_for_input: bool = False, extra_browser_args: Sequence[str] = ()):
     """Launch a stealth browser and visit a fingerprint test page.
 
     Args:
         wait_for_input: Only prompt when a human explicitly asks to inspect the
             browser.  Automated callers no longer block forever.
+        extra_browser_args: Opt-in Chromium flags, e.g. ``--no-sandbox`` when
+            running in a container that cannot use the browser sandbox.
     """
     require_playwright()
     with sync_playwright() as p:
@@ -32,9 +35,8 @@ def run(wait_for_input: bool = False):
             headless=False,
             args=[
                 "--disable-blink-features=AutomationControlled",
-                "--disable-infobars",
-                "--no-sandbox",
                 "--disable-dev-shm-usage",
+                *tuple(extra_browser_args),
             ],
         )
         try:

@@ -1,4 +1,4 @@
-# Contributing to Anti-Scraping
+# Contributing to Anti-Scraping Playwright
 
 Thank you for your interest in contributing!
 
@@ -40,8 +40,9 @@ pytest
 ```
 
 Pull requests are gated by the `CI` workflow (`.github/workflows/ci.yml`), which
-runs the same checks across Python 3.10–3.13. A pull request that fails these
+runs the same checks across Python 3.11–3.14. A pull request that fails these
 checks cannot be merged, so please run them locally first to identify bugs early.
+See `SECURITY.md` for vulnerability reporting and `CHANGELOG.md` for release history.
 
 ## Questions?
 

@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=61.0"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,17 +7,29 @@ name = "anti-scraping-playwright"
 version = "2.0.0"
 description = "Production-ready anti-blocking web scraping framework for Playwright Python"
 readme = "README.md"
-requires-python = ">=3.10"
-license = { text = "MIT" }
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "Anti-Scraping Playwright Maintainers" }]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Internet :: WWW/HTTP",
+]
 dependencies = [
-    "playwright>=1.40",
+    # 1.65.1+ bundles a Node.js runtime with the CVE-2026-111497 fixes.
+    "playwright>=1.65.1,<2",
 ]
 
 [project.optional-dependencies]
 dev = [
-    "pytest>=7.0",
-    "ruff>=0.15,<1",
+    "pytest>=9.2",
+    "ruff>=0.17.6,<1",
 ]
 
 [project.urls]
@@ -28,11 +40,13 @@ Repository = "https://github.com/hexsyro/Anti-Scraping-Playwright"
 where = ["."]
 include = ["anti_scraping_playwright*"]
 
+[tool.setuptools.package-data]
+anti_scraping_playwright = ["py.typed"]
+
 [tool.ruff]
 # Keep lint results deterministic across ruff versions: newer releases keep
 # expanding the default rule set, which would otherwise break CI unexpectedly.
-target-version = "py310"
+target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F"]
-

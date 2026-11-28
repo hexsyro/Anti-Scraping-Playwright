@@ -1,6 +1,6 @@
 # Anti-Scraping Playwright
 
-![Anti-Scraping Playwright](docs/banner.png)
+![Anti-Scraping Playwright](https://raw.githubusercontent.com/hexsyro/Anti-Scraping-Playwright/main/docs/banner.png)
 
 A production-ready Python toolkit for building resilient web scrapers with Playwright. It combines stealth browser contexts, human-like interaction, proxy rotation, honeypot evasion, and anti-fingerprinting techniques to help automate data collection responsibly.
 
@@ -17,16 +17,23 @@ A production-ready Python toolkit for building resilient web scrapers with Playw
 
 ## Installation
 
+Python 3.11–3.14 is supported. Install the package and its browser binaries:
+
 ```bash
 pip install -e .
-playwright install chromium firefox
+python -m playwright install chromium firefox
 ```
 
-Optional dependencies:
+Development tools (pytest, Ruff) are available as an extra or via `requirements.txt`:
 
 ```bash
-pip install -r requirements.txt
+pip install -e ".[dev]"
+# equivalent tool pins: pip install -r requirements.txt
 ```
+
+Playwright `>=1.65.1` is required: older releases bundle a Node.js runtime with a
+known critical vulnerability (CVE-2026-111497). Keep installed browsers in sync
+with the resolved Playwright version.
 
 ## Quick Start
 
@@ -80,6 +87,8 @@ print(results)
 | `randomize_timezone` | `bool` | `True` | Randomize timezones |
 | `headless` | `bool` | `False` | Headless browser mode |
 | `browser_type` | `str` | `"chromium"` | `chromium`, `firefox`, or `webkit` |
+| `verify_ssl` | `bool` | `True` | Verify TLS certificates; disabling exposes traffic to MITM, especially via proxies |
+| `extra_browser_args` | `tuple[str, ...]` | `()` | Opt-in browser flags (e.g. `--no-sandbox` only in sandboxed-off containers) |
 | `max_retries` | `int` | `3` | Retry attempts per URL |
 | `retry_backoff` | `float` | `1.5` | Exponential backoff base |
 | `max_retry_backoff` | `float` | `30.0` | Cap for exponential backoff (s) |
@@ -142,7 +151,7 @@ python -m compileall anti_scraping_playwright tests examples
 ```
 
 The `CI` workflow (`.github/workflows/ci.yml`) runs these checks across Python
-3.10–3.13 on every pull request, so running them locally first helps identify
+3.11–3.14 on every pull request, so running them locally first helps identify
 bugs before review.
 
 ## Examples
@@ -164,4 +173,7 @@ Released under the MIT License. See `LICENSE` for details.
 ## Resources
 
 - [Playwright for Python](https://playwright.dev/python/)
+- [Changelog](CHANGELOG.md)
+- [Security Policy](SECURITY.md)
+- [Release Notes](RELEASES.md)
 - [Tor Project](https://www.torproject.org/)

@@ -81,6 +81,8 @@ class ScraperConfig:
     # Browser settings
     headless: bool = False
     browser_type: str = "chromium"
+    verify_ssl: bool = True
+    extra_browser_args: Tuple[str, ...] = ()
 
     # Reliability
     max_retries: int = 3
@@ -99,6 +101,11 @@ class ScraperConfig:
     def __post_init__(self):
         if self.browser_type not in {"chromium", "firefox", "webkit"}:
             raise ValueError("browser_type must be chromium, firefox, or webkit")
+        if not isinstance(self.extra_browser_args, (tuple, list)) or not all(
+            isinstance(arg, str) and arg for arg in self.extra_browser_args
+        ):
+            raise ValueError("extra_browser_args must be a sequence of non-empty strings")
+        self.extra_browser_args = tuple(self.extra_browser_args)
         if self.max_retries < 1:
             raise ValueError("max_retries must be >= 1")
         if self.retry_backoff < 1.0:
@@ -281,15 +288,19 @@ class AntiBlockingScraper:
         self,
         browser: Browser,
         exclude_proxy: Optional[ProxyServer] = None,
+        proxy: Optional[ProxyServer] = None,
         **context_options,
     ) -> BrowserContext:
         """Create a fresh stealth context.
 
         Explicit ``context_options`` override generated defaults, which makes
         it possible to preserve cookies via ``storage_state`` on rotation.
+        ``proxy`` pins a pre-selected proxy (used by rotation); otherwise the
+        next proxy in the rotation is selected here.
         """
         excluded = {exclude_proxy.server} if exclude_proxy else None
-        proxy = self._get_next_proxy(excluded)
+        if proxy is None:
+            proxy = self._get_next_proxy(excluded)
         proxy_config = proxy.to_playwright_format() if proxy else None
 
         options = {
@@ -299,7 +310,7 @@ class AntiBlockingScraper:
             "permissions": ["geolocation"],
             "geolocation": {"latitude": 40.7128, "longitude": -74.0060},
             "color_scheme": random.choice(["light", "dark"]),
-            "ignore_https_errors": True,
+            "ignore_https_errors": not self.config.verify_ssl,
         }
         if self.config.rotate_user_agent:
             options["user_agent"] = self._get_random_user_agent()
@@ -456,13 +467,33 @@ class AntiBlockingScraper:
 
     def _rotate_context(self, browser: Browser, old_context: Optional[BrowserContext],
                         exclude_proxy: Optional[ProxyServer] = None) -> BrowserContext:
-        """Close a context and create a fresh one, optionally preserving cookies."""
+        """Close a context and create a fresh one, optionally preserving cookies.
+
+        Cookies are only carried over when the exit proxy stays the same: the
+        same session on a new IP/geo is a strong bot-correlation signal.
+        """
+        old_proxy = self.last_proxy
+        next_proxy = self._get_next_proxy(
+            {exclude_proxy.server} if exclude_proxy else None
+        )
+
         storage_state = None
         if old_context is not None and not self.config.clear_cookies:
-            try:
-                storage_state = old_context.storage_state()
-            except Exception as exc:  # pragma: no cover - browser-specific
-                safe_print(f"Warning: could not preserve storage state: {exc}")
+            proxy_changed = (
+                old_proxy is not None
+                and next_proxy is not None
+                and old_proxy.server != next_proxy.server
+            )
+            if proxy_changed:
+                safe_print(
+                    "Warning: dropping cookies because the proxy changed; "
+                    "reusing a session across exit IPs is a bot signal"
+                )
+            else:
+                try:
+                    storage_state = old_context.storage_state()
+                except Exception as exc:  # pragma: no cover - browser-specific
+                    safe_print(f"Warning: could not preserve storage state: {exc}")
         if old_context is not None:
             old_context.close()
 
@@ -470,6 +501,8 @@ class AntiBlockingScraper:
             self.renew_tor_identity()
 
         options = {"storage_state": storage_state} if storage_state is not None else {}
+        if next_proxy is not None:
+            options["proxy"] = next_proxy
         return self.create_stealth_context(browser, exclude_proxy=exclude_proxy, **options)
 
     def scrape_with_rotation(
@@ -486,17 +519,23 @@ class AntiBlockingScraper:
         require_playwright()
         results: List[Any] = []
 
+        # Merge caller args with opt-in config args instead of letting either
+        # silently override the other (a duplicate `args=` kwarg would raise).
+        launch_options = dict(browser_options)
+        args = list(launch_options.pop("args", ()) or ())
+        if self.config.browser_type == "chromium":
+            args.insert(0, "--disable-blink-features=AutomationControlled")
+        args.extend(self.config.extra_browser_args)
+        if args:
+            launch_options["args"] = args
+
         with sync_playwright() as p:
             if self.config.browser_type == "firefox":
-                browser = p.firefox.launch(headless=self.config.headless, **browser_options)
+                browser = p.firefox.launch(headless=self.config.headless, **launch_options)
             elif self.config.browser_type == "webkit":
-                browser = p.webkit.launch(headless=self.config.headless, **browser_options)
+                browser = p.webkit.launch(headless=self.config.headless, **launch_options)
             else:
-                browser = p.chromium.launch(
-                    headless=self.config.headless,
-                    args=["--disable-blink-features=AutomationControlled"],
-                    **browser_options,
-                )
+                browser = p.chromium.launch(headless=self.config.headless, **launch_options)
 
             context: Optional[BrowserContext] = None
             page: Optional[Page] = None

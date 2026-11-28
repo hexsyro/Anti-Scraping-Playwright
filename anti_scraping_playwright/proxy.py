@@ -1,9 +1,8 @@
 import random
 import time
-import json
 from typing import List, Dict, Optional
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 
 try:
     from playwright.sync_api import sync_playwright, Browser, BrowserContext
@@ -12,7 +11,12 @@ except ImportError:  # pragma: no cover - allows import without Playwright
     sync_playwright = None
     Browser = BrowserContext = Any
 
-from ._compat import require_playwright, safe_print
+from ._compat import (
+    read_private_json,
+    require_playwright,
+    safe_print,
+    write_private_json,
+)
 from .scraper import ProxyServer  # single shared definition
 
 @dataclass
@@ -29,18 +33,27 @@ class SessionConfig:
 
 class CleanSessionManager:
     
-    def __init__(self, proxies: List[ProxyServer], user_agents: List[str] = None):
+    def __init__(
+        self,
+        proxies: List[ProxyServer],
+        user_agents: List[str] = None,
+        verify_ssl: bool = True,
+    ):
         """
         Initialize the clean session manager.
-        
+
         Args:
             proxies: List of proxy servers
             user_agents: List of user agents (optional)
+            verify_ssl: Verify TLS certificates (default). Disabling verification
+                exposes traffic to man-in-the-middle attacks, especially when
+                routing through untrusted proxies.
         """
         if not proxies:
             raise ValueError("proxies must contain at least one ProxyServer")
         self.proxies = list(proxies)
         self.user_agents = user_agents or self._get_default_user_agents()
+        self.verify_ssl = verify_ssl
         self.current_proxy_index = 0
         self.session_count = 0
         self.sessions_history = []
@@ -91,7 +104,7 @@ class CleanSessionManager:
             "viewport": {"width": 1920, "height": 1080},
             "locale": "en-US",
             "timezone_id": "America/New_York",
-            "ignore_https_errors": True,
+            "ignore_https_errors": not self.verify_ssl,
         }
         options.update(context_options)
         context = browser.new_context(**options)
@@ -101,7 +114,7 @@ class CleanSessionManager:
             "session_id": self.session_count,
             "proxy": proxy.server,
             "user_agent": user_agent if len(user_agent) <= 53 else user_agent[:50] + "...",
-            "timestamp": datetime.now().isoformat()
+            "timestamp": datetime.now(timezone.utc).isoformat()
         })
         
         safe_print(f"✓ Created clean session #{self.session_count} with proxy: {proxy.server}")
@@ -191,17 +204,23 @@ class CleanSessionManager:
             "session_count": self.session_count
         }
     
-    def save_cookies(self, context: BrowserContext, filepath: str):
+    def save_cookies(self, context: BrowserContext, filepath: Optional[str] = None) -> List[Dict]:
+        """Return cookies and, when a path is given, persist them owner-only.
+
+        Cookie files contain live session credentials; pass ``filepath=None``
+        to keep them in memory only.
+        """
         cookies = context.cookies()
-        with open(filepath, 'w') as f:
-            json.dump(cookies, f, indent=2)
-        safe_print(f"Saved {len(cookies)} cookies to {filepath}")
-    
-    def load_cookies(self, context: BrowserContext, filepath: str):
-        with open(filepath, 'r') as f:
-            cookies = json.load(f)
+        if filepath is not None:
+            write_private_json(filepath, cookies)
+            safe_print(f"Saved {len(cookies)} cookies to {filepath}")
+        return cookies
+
+    def load_cookies(self, context: BrowserContext, filepath: str) -> List[Dict]:
+        cookies = read_private_json(filepath)
         context.add_cookies(cookies)
         safe_print(f"Loaded {len(cookies)} cookies from {filepath}")
+        return cookies
 
 
 # Example 1: Basic cookie cleaning with proxy rotation

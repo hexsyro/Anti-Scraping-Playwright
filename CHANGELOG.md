@@ -4,6 +4,28 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Security
+- TLS verification is now enabled by default (`ScraperConfig.verify_ssl`,
+  `CleanSessionManager.verify_ssl`, `StealthContext.verify_ssl`). Set
+  `verify_ssl=False` explicitly only when you accept MITM risk.
+- Removed hardcoded `--no-sandbox` and `--disable-infobars` Chromium flags from
+  `StealthContext` and the fingerprint runner. Container users can opt in via
+  `extra_browser_args` / `extra_browser_args=`.
+- Cookie and `storage_state` files are written with owner-only permissions and
+  explicit UTF-8 encoding; in-memory saving is available with `filepath=None`.
+- Session cookies are no longer carried over when rotation switches to a
+  different exit proxy, avoiding IP/identity correlation.
+- Raised the minimum Playwright version to `1.65.1` to avoid the vulnerable
+  bundled Node.js runtime (CVE-2026-111497).
+
+### Changed
+- Dropped Python 3.10 (EOL 2026-10-01); CI now covers 3.11–3.14 and requires
+  Python >=3.11. Raised pytest and Ruff minimum versions.
+- Upgraded CI actions to `checkout@v7` / `setup-python@v7`, added read-only
+  permissions and pip caching.
+- Refreshed SECURITY.md: private vulnerability reporting, 90-day coordinated
+  disclosure, and a supported-version policy that matches actual releases.
+
 ### Fixed
 - `examples/exercise.py` now calls the real `scrape_with_rotation()` API instead of
   the non-existent `scrape_single()`; numeric Hacker News IDs use an attribute

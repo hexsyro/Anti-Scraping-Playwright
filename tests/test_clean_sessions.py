@@ -26,7 +26,7 @@ def test_clean_session_preserves_defaults(manager):
         viewport={"width": 1920, "height": 1080},
         locale="en-US",
         timezone_id="America/New_York",
-        ignore_https_errors=True,
+        ignore_https_errors=False,
     )
 
 
