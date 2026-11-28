@@ -4,9 +4,12 @@ Includes: User Agent Rotation, Human Behavior, Proxy Rotation, Cookie Cleaning,
 Honeypot Detection, Anti-Fingerprinting, Stealth Mode, Tor Support
 """
 
+import binascii
+import os
 import random
-import time
 import socket
+import time
+from pathlib import Path
 from typing import Any, List, Dict, Optional, Tuple, Callable
 try:
     from playwright.sync_api import sync_playwright, Browser, BrowserContext, Page, Locator
@@ -15,7 +18,7 @@ except ImportError:  # pragma: no cover - allows config/tests without playwright
     Browser = BrowserContext = Page = Locator = Any
 from dataclasses import dataclass, field
 
-from ._compat import require_playwright, safe_print
+from ._compat import normalize_browser_args, require_playwright, safe_print
 from ._stealth_scripts import (
     ALL_SCRIPTS,
     ANTI_FINGERPRINT_SCRIPT,
@@ -37,7 +40,15 @@ class ProxyServer:
     server: str
     username: Optional[str] = None
     password: Optional[str] = None
-    
+
+    def __post_init__(self):
+        # to_playwright_format() only forwards credentials when both are set,
+        # so a half-configured proxy would silently attempt anonymous auth.
+        if (self.username is None) != (self.password is None):
+            raise ValueError("proxy username and password must be supplied together")
+        if not self.server:
+            raise ValueError("proxy server must be a non-empty string")
+
     def to_playwright_format(self) -> Dict:
         proxy_dict = {"server": self.server}
         if self.username and self.password:
@@ -81,8 +92,6 @@ class ScraperConfig:
     # Browser settings
     headless: bool = False
     browser_type: str = "chromium"
-    verify_ssl: bool = True
-    extra_browser_args: Tuple[str, ...] = ()
 
     # Reliability
     max_retries: int = 3
@@ -98,20 +107,24 @@ class ScraperConfig:
     adaptive_delays: bool = True
     enable_proxy_health: bool = True
 
+    # New fields are appended so positional callers written against earlier
+    # versions keep binding to the same pre-existing fields.
+    verify_ssl: bool = True
+    extra_browser_args: Tuple[str, ...] = ()
+    tor_control_cookie: Optional[str] = None
+
     def __post_init__(self):
         if self.browser_type not in {"chromium", "firefox", "webkit"}:
             raise ValueError("browser_type must be chromium, firefox, or webkit")
-        if not isinstance(self.extra_browser_args, (tuple, list)) or not all(
-            isinstance(arg, str) and arg for arg in self.extra_browser_args
-        ):
-            raise ValueError("extra_browser_args must be a sequence of non-empty strings")
-        self.extra_browser_args = tuple(self.extra_browser_args)
+        self.extra_browser_args = normalize_browser_args(
+            self.extra_browser_args, "extra_browser_args"
+        )
         if self.max_retries < 1:
             raise ValueError("max_retries must be >= 1")
         if self.retry_backoff < 1.0:
             raise ValueError("retry_backoff must be >= 1.0")
-        if self.max_retry_backoff < 1.0:
-            raise ValueError("max_retry_backoff must be >= 1.0")
+        if self.max_retry_backoff < self.retry_backoff:
+            raise ValueError("max_retry_backoff must be >= retry_backoff")
         if self.requests_per_session < 1:
             raise ValueError("requests_per_session must be >= 1")
         if self.circuit_breaker_threshold < 1:
@@ -120,10 +133,16 @@ class ScraperConfig:
             raise ValueError("circuit_breaker_cooldown must be non-negative")
         if self.proxy_cooldown < 0:
             raise ValueError("proxy_cooldown must be non-negative")
-        if self.navigation_timeout is not None and self.navigation_timeout < 1:
+        if self.navigation_timeout is not None and (
+            isinstance(self.navigation_timeout, bool)
+            or not isinstance(self.navigation_timeout, int)
+            or self.navigation_timeout < 1
+        ):
             raise ValueError("navigation_timeout must be a positive integer or None")
-        if self.tor_port < 1 or self.tor_control_port < 1:
-            raise ValueError("Tor ports must be positive integers")
+        if not (1 <= self.tor_port <= 65535) or not (
+            1 <= self.tor_control_port <= 65535
+        ):
+            raise ValueError("Tor ports must be between 1 and 65535")
         if self.user_agents and not all(self.user_agents):
             raise ValueError("user_agents must not contain empty strings")
         for name in ("typing_speed_range", "action_delay_range", "reading_delay_range"):
@@ -132,6 +151,9 @@ class ScraperConfig:
                 raise ValueError(f"{name} must contain exactly two values")
             if not (0 <= values[0] <= values[1]):
                 raise ValueError(f"{name} must be ordered and non-negative")
+        values = self.typing_speed_range
+        if not all(isinstance(value, int) and not isinstance(value, bool) for value in values):
+            raise ValueError("typing_speed_range must contain integers")
 
 
 
@@ -178,47 +200,130 @@ class AntiBlockingScraper:
         self.proxies.insert(0, tor_proxy)
         safe_print(f"✓ Tor proxy configured: socks5://127.0.0.1:{self.config.tor_port}")
 
+    def _tor_control_cookie_path(self) -> Optional[Path]:
+        candidates = []
+        if self.config.tor_control_cookie:
+            candidates.append(Path(self.config.tor_control_cookie).expanduser())
+        candidates.append(Path.home() / ".tor" / "control_auth_cookie")
+        candidates.append(Path("/var/run/tor/control.authcookie"))
+        if os.name == "nt":  # pragma: no cover - Windows-only paths
+            local_appdata = Path(os.environ.get("LOCALAPPDATA", ""))
+            candidates.append(
+                local_appdata
+                / "Tor Browser" / "Browser" / "TorBrowser" / "Data" / "Tor"
+                / "control_auth_cookie"
+            )
+        for candidate in candidates:
+            try:
+                if candidate.is_file():
+                    return candidate
+            except OSError:
+                continue
+        return None
+
+    @staticmethod
+    def _tor_control_ok(stream) -> bool:
+        """Wait for a successful (250) control reply, rejecting errors/EOF."""
+        while True:
+            line = stream.readline()
+            if not line:
+                return False
+            if line.startswith(b"250"):
+                return True
+            if line[:1] in (b"4", b"5", b"6"):
+                return False
+
     def renew_tor_identity(self) -> bool:
         """Request a new Tor circuit via the control port (no extra dependency)."""
         try:
             with socket.create_connection(
                 ("127.0.0.1", self.config.tor_control_port), timeout=5
             ) as connection:
-                connection.sendall(b"AUTHENTICATE\r\nSIGNAL NEWNYM\r\nQUIT\r\n")
-                connection.recv(4096)
+                with connection.makefile("rb") as stream:
+                    cookie_path = self._tor_control_cookie_path()
+                    if cookie_path:
+                        try:
+                            cookie = binascii.hexlify(cookie_path.read_bytes()).decode("ascii")
+                            connection.sendall(f"AUTHENTICATE {cookie}\r\n".encode("ascii"))
+                        except OSError:
+                            connection.sendall(b"AUTHENTICATE\r\n")
+                    else:
+                        connection.sendall(b"AUTHENTICATE\r\n")
+                    if not self._tor_control_ok(stream):
+                        safe_print("Warning: Tor control authentication was rejected")
+                        return False
+                    connection.sendall(b"SIGNAL NEWNYM\r\n")
+                    if not self._tor_control_ok(stream):
+                        safe_print("Warning: Tor control refused SIGNAL NEWNYM")
+                        return False
+                    connection.sendall(b"QUIT\r\n")
             return True
         except OSError as exc:
             safe_print(f"Warning: could not renew Tor identity: {exc}")
             return False
 
-    def _get_next_proxy(self, exclude_servers: Optional[set] = None) -> Optional[ProxyServer]:
+    @staticmethod
+    def _proxy_key(proxy: ProxyServer) -> Tuple[str, Optional[str], Optional[str]]:
+        """Identity of a configured proxy entry, including its credentials."""
+        return (proxy.server, proxy.username, proxy.password)
+
+    def _get_next_proxy(
+        self,
+        exclude_servers: Optional[set] = None,
+        exclude_proxies: Optional[set] = None,
+    ) -> Optional[ProxyServer]:
         if not self.proxies:
             return None
 
-        excluded = set(exclude_servers or ())
+        excluded_servers = set(exclude_servers or ())
+        excluded_keys = set(exclude_proxies or ())
+        for item in excluded_servers:
+            if isinstance(item, ProxyServer):
+                excluded_keys.add(self._proxy_key(item))
         now = time.monotonic()
         total = len(self.proxies)
         start = self.current_proxy_index % total
 
+        def excluded(proxy: ProxyServer) -> bool:
+            return (
+                proxy.server in excluded_servers
+                or self._proxy_key(proxy) in excluded_keys
+            )
+
         # Keep the cursor anchored to the full list so health changes cannot
-        # distort round-robin order, and never pick a proxy we just excluded.
+        # distort round-robin order, and never pick a proxy just excluded.
         for offset in range(total):
             index = (start + offset) % total
             proxy = self.proxies[index]
-            if proxy.server in excluded:
+            if excluded(proxy):
                 continue
-            if self.proxy_cooldown_until.get(proxy.server, 0.0) > now:
-                continue
+            key = self._proxy_key(proxy)
+            cooldown_until = self.proxy_cooldown_until.get(key)
+            if cooldown_until is not None:
+                if cooldown_until > now:
+                    continue
+                # Cooldown elapsed: make the proxy eligible again instead of
+                # blacklisting it forever based on its last health score.
+                self.proxy_cooldown_until.pop(key, None)
+                self.proxy_health[key] = 1.0
             if (
                 self.config.enable_proxy_health
-                and self.proxy_health.get(proxy.server, 1.0) < 0.5
+                and self.proxy_health.get(key, 1.0) < 0.5
             ):
                 continue
             self.current_proxy_index = (index + 1) % total
             return proxy
 
-        # Everything is cooling down: fall back to the next one rather than
-        # stalling the scrape entirely.
+        # Everything is cooling down: prefer a non-excluded entry (important
+        # when two entries share a server but use different credentials), then
+        # fall back to the next one rather than stalling the scrape entirely.
+        for offset in range(total):
+            index = (start + offset) % total
+            proxy = self.proxies[index]
+            if excluded(proxy):
+                continue
+            self.current_proxy_index = (index + 1) % total
+            return proxy
         proxy = self.proxies[start]
         self.current_proxy_index = (start + 1) % total
         return proxy
@@ -226,16 +331,15 @@ class AntiBlockingScraper:
     def record_proxy_result(self, proxy: Optional[ProxyServer], success: bool):
         if not proxy or not self.config.enable_proxy_health:
             return
-        score = self.proxy_health.get(proxy.server, 1.0)
+        key = self._proxy_key(proxy)
+        score = self.proxy_health.get(key, 1.0)
         if success:
             score = min(1.0, score + 0.1)
-            self.proxy_cooldown_until.pop(proxy.server, None)
+            self.proxy_cooldown_until.pop(key, None)
         else:
             score = max(0.0, score - 0.5)
-            self.proxy_cooldown_until[proxy.server] = (
-                time.monotonic() + self.config.proxy_cooldown
-            )
-        self.proxy_health[proxy.server] = score
+            self.proxy_cooldown_until[key] = time.monotonic() + self.config.proxy_cooldown
+        self.proxy_health[key] = score
 
     def _get_random_user_agent(self) -> str:
         return random.choice(self.user_agents)
@@ -298,9 +402,9 @@ class AntiBlockingScraper:
         ``proxy`` pins a pre-selected proxy (used by rotation); otherwise the
         next proxy in the rotation is selected here.
         """
-        excluded = {exclude_proxy.server} if exclude_proxy else None
+        excluded = {self._proxy_key(exclude_proxy)} if exclude_proxy else None
         if proxy is None:
-            proxy = self._get_next_proxy(excluded)
+            proxy = self._get_next_proxy(exclude_proxies=excluded)
         proxy_config = proxy.to_playwright_format() if proxy else None
 
         options = {
@@ -473,20 +577,25 @@ class AntiBlockingScraper:
         same session on a new IP/geo is a strong bot-correlation signal.
         """
         old_proxy = self.last_proxy
-        next_proxy = self._get_next_proxy(
-            {exclude_proxy.server} if exclude_proxy else None
-        )
+        excluded = {self._proxy_key(exclude_proxy)} if exclude_proxy else None
+        next_proxy = self._get_next_proxy(exclude_proxies=excluded)
+
+        # A new Tor circuit invalidates the session identity even though the
+        # configured proxy string stays the same: never carry cookies over.
+        tor_renewed = False
+        if self.config.use_tor and self.config.tor_renew_on_rotation:
+            tor_renewed = self.renew_tor_identity()
 
         storage_state = None
         if old_context is not None and not self.config.clear_cookies:
             proxy_changed = (
                 old_proxy is not None
                 and next_proxy is not None
-                and old_proxy.server != next_proxy.server
+                and self._proxy_key(old_proxy) != self._proxy_key(next_proxy)
             )
-            if proxy_changed:
+            if tor_renewed or proxy_changed:
                 safe_print(
-                    "Warning: dropping cookies because the proxy changed; "
+                    "Warning: dropping cookies because the session identity changed; "
                     "reusing a session across exit IPs is a bot signal"
                 )
             else:
@@ -496,9 +605,6 @@ class AntiBlockingScraper:
                     safe_print(f"Warning: could not preserve storage state: {exc}")
         if old_context is not None:
             old_context.close()
-
-        if self.config.use_tor and self.config.tor_renew_on_rotation:
-            self.renew_tor_identity()
 
         options = {"storage_state": storage_state} if storage_state is not None else {}
         if next_proxy is not None:
@@ -521,11 +627,14 @@ class AntiBlockingScraper:
 
         # Merge caller args with opt-in config args instead of letting either
         # silently override the other (a duplicate `args=` kwarg would raise).
+        # Config flags are Chromium-specific; do not leak them to Firefox/WebKit.
         launch_options = dict(browser_options)
-        args = list(launch_options.pop("args", ()) or ())
+        args = list(normalize_browser_args(
+            launch_options.pop("args", ()) or (), "browser args"
+        ))
         if self.config.browser_type == "chromium":
             args.insert(0, "--disable-blink-features=AutomationControlled")
-        args.extend(self.config.extra_browser_args)
+            args.extend(self.config.extra_browser_args)
         if args:
             launch_options["args"] = args
 
@@ -566,8 +675,13 @@ class AntiBlockingScraper:
 
                     attempt = 0
                     success = False
+                    give_up = False
                     proxy_used = self.last_proxy
-                    while attempt < self.config.max_retries and not success:
+                    while (
+                        attempt < self.config.max_retries
+                        and not success
+                        and not give_up
+                    ):
                         attempt += 1
                         try:
                             self.navigate(page, url)
@@ -586,23 +700,28 @@ class AntiBlockingScraper:
                             self.recent_failures += 1
                             self.record_proxy_result(proxy_used, False)
                             if attempt < self.config.max_retries:
-                                backoff = (
-                                    min(
-                                        self.config.retry_backoff ** attempt,
-                                        self.config.max_retry_backoff,
-                                    )
-                                    * random.uniform(0.8, 1.2)
+                                backoff = min(
+                                    self.config.retry_backoff ** attempt
+                                    * random.uniform(0.8, 1.2),
+                                    self.config.max_retry_backoff,
                                 )
                                 safe_print(f"  Retrying in {backoff:.1f}s...")
                                 time.sleep(backoff)
                                 if self.config.proxy_failover and self.proxies:
                                     safe_print("  Rotating proxy/session...")
-                                    context = self._rotate_context(
-                                        browser, context, exclude_proxy=proxy_used
-                                    )
-                                    page = context.new_page()
-                                    self.request_count = 0
-                                    proxy_used = self.last_proxy
+                                    try:
+                                        context = self._rotate_context(
+                                            browser, context, exclude_proxy=proxy_used
+                                        )
+                                        page = context.new_page()
+                                        self.request_count = 0
+                                        proxy_used = self.last_proxy
+                                    except Exception as rotation_exc:
+                                        # A dead proxy must not abort the whole
+                                        # batch or break result alignment.
+                                        safe_print(f"  Could not rotate proxy: {rotation_exc}")
+                                        results.append(None)
+                                        give_up = True
                             else:
                                 results.append(None)
 

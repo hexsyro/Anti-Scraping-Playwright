@@ -16,10 +16,22 @@ class HumanBehavior:
                  typing_speed_range: Tuple[int, int] = (50, 150),
                  action_delay_range: Tuple[float, float] = (0.5, 2.0),
                  read_delay_range: Tuple[float, float] = (1.0, 3.0)):
+        for name, values in (
+            ("typing_speed_range", typing_speed_range),
+            ("action_delay_range", action_delay_range),
+            ("read_delay_range", read_delay_range),
+        ):
+            if len(values) != 2 or not (0 <= values[0] <= values[1]):
+                raise ValueError(f"{name} must contain two ordered, non-negative values")
+        if not all(
+            isinstance(value, int) and not isinstance(value, bool)
+            for value in typing_speed_range
+        ):
+            raise ValueError("typing_speed_range must contain integers")
         self.typing_speed_range = typing_speed_range
         self.action_delay_range = action_delay_range
         self.read_delay_range = read_delay_range
-    
+
     def random_delay(self, min_sec: float = None, max_sec: float = None):
         min_s = min_sec if min_sec is not None else self.action_delay_range[0]
         max_s = max_sec if max_sec is not None else self.action_delay_range[1]

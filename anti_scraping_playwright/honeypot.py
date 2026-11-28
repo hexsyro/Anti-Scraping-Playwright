@@ -425,8 +425,8 @@ class HoneypotDetector:
             ]
         }
         
-        with open(filepath, 'w') as f:
-            json.dump(report, f, indent=2)
+        with open(filepath, 'w', encoding='utf-8') as f:
+            json.dump(report, f, indent=2, ensure_ascii=False)
         
         safe_print(f"Report saved to {filepath}")
 

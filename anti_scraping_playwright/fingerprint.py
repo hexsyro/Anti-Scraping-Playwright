@@ -9,7 +9,7 @@ except ImportError:  # pragma: no cover - allows import without Playwright
 import random
 from typing import Sequence
 
-from ._compat import require_playwright
+from ._compat import normalize_browser_args, require_playwright
 from ._stealth_scripts import ALL_SCRIPTS, StealthScriptInstaller
 
 USER_AGENTS = [
@@ -29,6 +29,7 @@ def run(wait_for_input: bool = False, extra_browser_args: Sequence[str] = ()):
         extra_browser_args: Opt-in Chromium flags, e.g. ``--no-sandbox`` when
             running in a container that cannot use the browser sandbox.
     """
+    extra_args = normalize_browser_args(extra_browser_args, "extra_browser_args")
     require_playwright()
     with sync_playwright() as p:
         browser = p.chromium.launch(
@@ -36,7 +37,7 @@ def run(wait_for_input: bool = False, extra_browser_args: Sequence[str] = ()):
             args=[
                 "--disable-blink-features=AutomationControlled",
                 "--disable-dev-shm-usage",
-                *tuple(extra_browser_args),
+                *extra_args,
             ],
         )
         try:

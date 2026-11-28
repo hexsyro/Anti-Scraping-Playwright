@@ -71,7 +71,8 @@ print(results)
 | `use_tor` | `bool` | `False` | Enable Tor SOCKS5 proxy |
 | `tor_port` | `int` | `9050` | Tor SOCKS port |
 | `tor_control_port` | `int` | `9051` | Tor control port (for identity renewal) |
-| `tor_renew_on_rotation` | `bool` | `False` | Request a new Tor circuit on each session rotation |
+| `tor_renew_on_rotation` | `bool` | `False` | Request a new Tor circuit on each session rotation (cookies are dropped when it succeeds) |
+| `tor_control_cookie` | `str \| None` | `None` | Optional Tor control-auth cookie path; common locations are auto-detected |
 | `user_agents` | `list[str]` | built-in | Custom user agent list |
 | `rotate_user_agent` | `bool` | `True` | Rotate user agent per session |
 | `typing_speed_range` | `tuple[int,int]` | `(50,150)` | Keystroke delay in ms |
@@ -88,7 +89,7 @@ print(results)
 | `headless` | `bool` | `False` | Headless browser mode |
 | `browser_type` | `str` | `"chromium"` | `chromium`, `firefox`, or `webkit` |
 | `verify_ssl` | `bool` | `True` | Verify TLS certificates; disabling exposes traffic to MITM, especially via proxies |
-| `extra_browser_args` | `tuple[str, ...]` | `()` | Opt-in browser flags (e.g. `--no-sandbox` only in sandboxed-off containers) |
+| `extra_browser_args` | `tuple[str, ...]` | `()` | Opt-in **Chromium-only** flags (e.g. `--no-sandbox` in containers where the sandbox is disabled) |
 | `max_retries` | `int` | `3` | Retry attempts per URL |
 | `retry_backoff` | `float` | `1.5` | Exponential backoff base |
 | `max_retry_backoff` | `float` | `30.0` | Cap for exponential backoff (s) |

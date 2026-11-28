@@ -45,7 +45,7 @@ def human_mouse_move(
         y1 + random.randint(-120, 120),
     )
 
-    for i in range(steps):
+    for i in range(1, steps + 1):
         t = ease_in_out(i / steps)
         x, y = bezier_curve((x0, y0), cp1, cp2, (x1, y1), t)
 
@@ -65,7 +65,9 @@ def human_click(page, x: float, y: float):
 
 
 def move_to_element(page, selector: str):
-    box = page.locator(selector).bounding_box()
+    # Playwright locators use strict mode: a selector matching multiple
+    # elements raises unless a single element is explicitly selected.
+    box = page.locator(selector).first.bounding_box()
     if not box:
         return
 

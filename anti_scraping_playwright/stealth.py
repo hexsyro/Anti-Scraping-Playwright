@@ -7,7 +7,11 @@ except ImportError:  # pragma: no cover - allows import without Playwright
     from typing import Any
     sync_playwright = Any
 
-from ._compat import require_playwright, write_private_json
+from ._compat import (
+    normalize_browser_args,
+    require_playwright,
+    write_private_json,
+)
 from ._stealth_scripts import ALL_SCRIPTS, StealthScriptInstaller
 
 
@@ -38,7 +42,9 @@ class StealthContext:
         self.storage_state = storage_state
         self.verify_ssl = verify_ssl
         # Opt-in only: flags such as --no-sandbox disable browser protections.
-        self.extra_browser_args: Tuple[str, ...] = tuple(extra_browser_args)
+        self.extra_browser_args: Tuple[str, ...] = normalize_browser_args(
+            extra_browser_args, "extra_browser_args"
+        )
 
         self.playwright = None
         self.browser = None
@@ -47,6 +53,14 @@ class StealthContext:
         self._script_installer = StealthScriptInstaller()
 
     def launch(self):
+        if self.user_data_dir and self.storage_state:
+            raise ValueError(
+                "storage_state cannot be combined with user_data_dir; "
+                "use a fresh context or apply the state after launch"
+            )
+        if self.playwright is not None:
+            # A second launch must not leak the previous browser/driver.
+            self.close()
         require_playwright()
         self.playwright = sync_playwright().start()
 
@@ -87,7 +101,13 @@ class StealthContext:
                 self.context = self.browser.new_context(**context_args)
 
             self._apply_stealth_scripts()
-            self.page = self.context.new_page()
+            # Persistent profiles already contain an initial page; reusing it
+            # avoids leaving a stray about:blank tab open for the whole session.
+            pages = getattr(self.context, "pages", None)
+            if isinstance(pages, (list, tuple)) and pages:
+                self.page = pages[0]
+            else:
+                self.page = self.context.new_page()
             return self.page
         except Exception:
             # Never leak the Playwright driver if setup fails.

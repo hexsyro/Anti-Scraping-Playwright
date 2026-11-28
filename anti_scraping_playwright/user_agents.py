@@ -52,8 +52,11 @@ class UserAgentRotator:
         return ua
     
     def create_context(self, browser: Browser, **kwargs) -> BrowserContext:
-        ua = self.get_random()
-        return browser.new_context(user_agent=ua, **kwargs)
+        options = {"user_agent": self.get_random()}
+        # Let callers override the rotated UA instead of raising a duplicate
+        # keyword argument error.
+        options.update(kwargs)
+        return browser.new_context(**options)
 
 
 # Example 1: Basic usage with random rotation

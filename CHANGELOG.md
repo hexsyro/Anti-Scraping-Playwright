@@ -11,8 +11,9 @@ All notable changes to this project are documented in this file.
 - Removed hardcoded `--no-sandbox` and `--disable-infobars` Chromium flags from
   `StealthContext` and the fingerprint runner. Container users can opt in via
   `extra_browser_args` / `extra_browser_args=`.
-- Cookie and `storage_state` files are written with owner-only permissions and
-  explicit UTF-8 encoding; in-memory saving is available with `filepath=None`.
+- Cookie and `storage_state` files are written atomically with owner-only
+  permissions (best-effort DACL on Windows) and explicit UTF-8 encoding;
+  in-memory saving is available with `filepath=None`.
 - Session cookies are no longer carried over when rotation switches to a
   different exit proxy, avoiding IP/identity correlation.
 - Raised the minimum Playwright version to `1.65.1` to avoid the vulnerable
@@ -27,6 +28,35 @@ All notable changes to this project are documented in this file.
   disclosure, and a supported-version policy that matches actual releases.
 
 ### Fixed
+- Credential files are now written via a 0600 temp file and atomic rename, so an
+  existing world-readable file is never briefly exposed and symlinks are not
+  followed; Windows applies a best-effort owner-only DACL via `icacls`.
+- Retry backoff is capped *after* jitter, so sleeps never exceed
+  `max_retry_backoff`; a proxy rotation failure now records `None` for the URL and
+  continues with the remaining URLs instead of aborting the batch.
+- Failed proxies recover after their cooldown expires instead of being
+  blacklisted forever; health, cooldown and failover exclusion are keyed by the
+  full proxy identity so two credentials on the same server can be tried
+  independently.
+- Tor identity renewal now validates control-port replies (and uses the control
+  cookie when available), returning `False` on authentication/command failure and
+  dropping preserved cookies when the circuit actually changes.
+- `StealthContext` rejects the unsupported `user_data_dir` + `storage_state`
+  combination before launching, reuses the initial persistent-profile page, and
+  cleans up a previous session before a second `launch()`.
+- Browser argument validation is consistent across `ScraperConfig`,
+  `StealthContext`, `fingerprint.run()` and `scrape_with_rotation()`; bare
+  strings are rejected and Chromium-only flags are not passed to Firefox/WebKit.
+- New `verify_ssl`/`extra_browser_args` config fields were moved to the end of
+  `ScraperConfig` so positional callers keep their original field bindings.
+- Partial proxy credentials are rejected early; numeric config validation now
+  covers `max_retry_backoff`, Tor port ranges, `navigation_timeout` types and
+  integer typing speeds.
+- `clear_context_data()` continues clearing other pages when one page rejects
+  storage access; honeypot reports are written as UTF-8.
+- `move_to_element()` handles multi-match selectors, short mouse movements reach
+  their target, `UserAgentRotator.create_context()` accepts a caller-supplied
+  user agent, and `safe_print()` sanitizes `sep`/`end` as well as values.
 - `examples/exercise.py` now calls the real `scrape_with_rotation()` API instead of
   the non-existent `scrape_single()`; numeric Hacker News IDs use an attribute
   selector, pagination no longer navigates twice, and browser cleanup is in a

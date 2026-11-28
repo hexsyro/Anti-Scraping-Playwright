@@ -36,7 +36,7 @@ def test_clean_session_preserves_defaults(manager):
         {"viewport": {"width": 800, "height": 600}},
         {"viewport": None},
         {"locale": "pt-BR", "timezone_id": "America/Sao_Paulo"},
-        {"ignore_https_errors": False},
+        {"ignore_https_errors": True},
         {"java_script_enabled": False},
     ],
 )

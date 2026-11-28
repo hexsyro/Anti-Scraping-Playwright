@@ -136,27 +136,31 @@ class CleanSessionManager:
         if not (clear_cache or clear_storage):
             return
 
-        try:
-            script = """
-                (options) => {
-                    if (options.clearStorage) {
-                        localStorage.clear();
-                        sessionStorage.clear();
-                        if (window.indexedDB && window.indexedDB.databases) {
-                            window.indexedDB.databases().then(dbs => {
-                                dbs.forEach(db => window.indexedDB.deleteDatabase(db.name));
-                            });
-                        }
-                    }
-                    if (options.clearCache && window.caches) {
-                        caches.keys().then(names => names.forEach(name => caches.delete(name)));
+        script = """
+            (options) => {
+                if (options.clearStorage) {
+                    localStorage.clear();
+                    sessionStorage.clear();
+                    if (window.indexedDB && window.indexedDB.databases) {
+                        window.indexedDB.databases().then(dbs => {
+                            dbs.forEach(db => window.indexedDB.deleteDatabase(db.name));
+                        });
                     }
                 }
-            """
-            for page in context.pages:
-                page.evaluate(script, {"clearStorage": clear_storage, "clearCache": clear_cache})
-        except Exception as e:
-            safe_print(f"Warning: Could not clear all storage: {e}")
+                if (options.clearCache && window.caches) {
+                    caches.keys().then(names => names.forEach(name => caches.delete(name)));
+                }
+            }
+        """
+        for page in context.pages:
+            try:
+                page.evaluate(
+                    script, {"clearStorage": clear_storage, "clearCache": clear_cache}
+                )
+            except Exception as e:
+                # One restricted page (e.g. about:blank) must not prevent
+                # clearing the remaining pages in the same context.
+                safe_print(f"Warning: Could not clear storage on a page: {e}")
 
     def create_session_from_config(self, browser: Browser, config: SessionConfig,
                                    **context_options) -> BrowserContext:
